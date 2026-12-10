@@ -4,13 +4,21 @@ import java.util.concurrent.Semaphore;
 
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.Redirect;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 import cpw.mods.fml.client.FMLClientHandler;
 import gkappa.modernsplash.CustomSplash;
+import gkappa.modernsplash.reload.ReloadOverlay;
 
 @Mixin(value = FMLClientHandler.class, remap = false)
 public class FMLClientHandlerMixin {
+
+    @Inject(method = "processWindowMessages", at = @At("HEAD"))
+    private void modernsplash$drawReloadProgress(CallbackInfo ci) {
+        ReloadOverlay.checkpoint();
+    }
 
     @Redirect(
         method = "beginMinecraftLoading",

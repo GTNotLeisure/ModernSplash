@@ -5,16 +5,15 @@ import static org.lwjgl.opengl.GL12.*;
 
 import java.awt.image.BufferedImage;
 import java.io.File;
-import java.io.FileReader;
-import java.io.FileWriter;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.PrintStream;
 import java.io.PrintWriter;
+import java.io.Writer;
 import java.lang.management.ManagementFactory;
 import java.nio.IntBuffer;
-import java.time.LocalDateTime;
-import java.time.format.DateTimeFormatter;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.Iterator;
 import java.util.Properties;
 import java.util.concurrent.Semaphore;
@@ -34,6 +33,7 @@ import net.minecraft.client.resources.IResourcePack;
 import net.minecraft.crash.CrashReport;
 import net.minecraft.launchwrapper.Launch;
 import net.minecraft.util.ResourceLocation;
+import net.minecraftforge.common.ForgeVersion;
 
 import org.apache.commons.io.IOUtils;
 import org.apache.commons.lang3.StringUtils;
@@ -47,13 +47,14 @@ import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.SharedDrawable;
 import org.lwjgl.util.glu.GLU;
 
+import com.sun.management.OperatingSystemMXBean;
+
 import cpw.mods.fml.client.FMLClientHandler;
 import cpw.mods.fml.common.EnhancedRuntimeException;
 import cpw.mods.fml.common.FMLCommonHandler;
 import cpw.mods.fml.common.FMLLog;
 import cpw.mods.fml.common.ICrashCallable;
 import cpw.mods.fml.common.Loader;
-import cpw.mods.fml.common.ModContainer;
 import cpw.mods.fml.common.ProgressManager;
 import cpw.mods.fml.common.ProgressManager.ProgressBar;
 import cpw.mods.fml.common.asm.FMLSanityChecker;
@@ -136,19 +137,8 @@ public class CustomSplash {
         // Disabled debug reset: the delayed splash experiment is currently turned off.
         // finishRequested = false;
         File configFile = new File(Minecraft.getMinecraft().mcDataDir, "config/splash.properties");
-        FileReader r = null;
-        config = new Properties();
-        try {
-            r = new FileReader(configFile);
-            config.load(r);
-        } catch (IOException e) {
-            FMLLog.info("Could not load splash.properties, will create a default one");
-        } finally {
-            IOUtils.closeQuietly(r);
-        }
-
-        DateTimeFormatter formatter = DateTimeFormatter.ofPattern("HHmm");
-        int now = Integer.parseInt(formatter.format(LocalDateTime.now()));
+        config = SplashTheme.read(configFile);
+        SplashTheme theme = SplashTheme.from(config);
 
         // Enable if we have the flag, and there's either no optifine, or optifine has added a key to the blackboard
         // ("optifine.ForgeSplashCompatible")
@@ -165,60 +155,39 @@ public class CustomSplash {
 
         logoOffset = getInt("logoOffset", 0);
 
-        backgroundColor = getHex("background", 0xEF323D);
+        backgroundColor = theme.background();
         fontColor = getHex("font", 0xFFFFFF);
-        logoColor = getHex("logo", 0xFFFFFF);
-        barBorderColor = getHex("barBorder", 0xFFFFFF);
-        barColor = getHex("bar", 0xFFFFFF);
-        barBackgroundColor = getHex("barBackground", 0xEF323D);
+        logoColor = theme.logo();
+        barBorderColor = theme.barBorder();
+        barColor = theme.bar();
+        barBackgroundColor = theme.barBackground();
         memoryGoodColor = getHex("memoryGood", 0x337D23);
         memoryWarnColor = getHex("memoryWarn", 0x337D23);
         memoryLowColor = getHex("memoryLow", 0x337D23);
 
         displayStartupTimeOnMainMenu = getBool("timeOnMainMenu", true);
 
-        boolean darkModeOnly = getBool("darkModeOnly", false);
-
-        int darkStartTime = getInt("darkStartTime", 2300);
-        int darkEndTime = getInt("darkEndTime", 600);
-
-        int backgroundColorNight = getHex("backgroundDark", 0x202020);
         int fontColorNight = getHex("fontDark", 0x606060);
-        int logoColorNight = getHex("logoDark", 0x999999);
-        int barBorderColorNight = getHex("barBorderDark", 0x4E4E4E);
-        int barColorNight = getHex("barDark", 0x4E4E4E);
-        int barBackgroundColorNight = getHex("barBackgroundDark", 0x202020);
         int memoryGoodColorNight = getHex("memoryGoodDark", 0x4E4E4E);
         int memoryWarnColorNight = getHex("memoryWarnDark", 0x4E4E4E);
         int memoryLowColorNight = getHex("memoryLowDark", 0x4E4E4E);
 
-        if (darkModeOnly || (darkEndTime >= darkStartTime ? (now >= darkStartTime && now < darkEndTime)
-            : (now >= darkStartTime || now <= darkEndTime))) {
-            backgroundColor = backgroundColorNight;
+        if (theme.dark()) {
             fontColor = fontColorNight;
-            logoColor = logoColorNight;
-            barBorderColor = barBorderColorNight;
-            barColor = barColorNight;
-            barBackgroundColor = barBackgroundColorNight;
             memoryGoodColor = memoryGoodColorNight;
             memoryWarnColor = memoryWarnColorNight;
             memoryLowColor = memoryLowColorNight;
         }
         final ResourceLocation fontLoc = new ResourceLocation(getString("fontTexture", "textures/font/ascii.png"));
-        final ResourceLocation logoLoc = new ResourceLocation(
-            getString("logoTexture", "modernsplash:textures/gui/title/mojang.png"));
+        final ResourceLocation logoLoc = theme.logoTexture();
         final ResourceLocation forgeLoc = new ResourceLocation(getString("forgeTexture", "fml:textures/gui/forge.gif"));
 
-        File miscPackFile = new File(Minecraft.getMinecraft().mcDataDir, getString("resourcePackPath", "resources"));
+        File miscPackFile = new File(Minecraft.getMinecraft().mcDataDir, theme.resourcePackPath());
 
-        FileWriter w = null;
-        try {
-            w = new FileWriter(configFile);
+        try (Writer w = Files.newBufferedWriter(configFile.toPath(), StandardCharsets.UTF_8)) {
             config.store(w, "Splash screen properties");
         } catch (IOException e) {
             FMLLog.log(Level.ERROR, e, "Could not save the splash.properties file");
-        } finally {
-            IOUtils.closeQuietly(w);
         }
 
         miscPack = createResourcePack(miscPackFile);
@@ -276,6 +245,8 @@ public class CustomSplash {
             public final int barHeight = 20;
             public final int textHeight2 = 20;
             public final int barOffset = 45;
+            private long cpuSampleTime;
+            private String cpuText;
 
             public void run() {
                 setGL();
@@ -284,6 +255,8 @@ public class CustomSplash {
                 forgeTexture = new Texture(forgeLoc);
                 glEnable(GL_TEXTURE_2D);
                 fontRenderer = new SplashFontRenderer();
+                String version = Loader.MC_VERSION + "-" + ForgeVersion.getVersion();
+                int versionPadding = fontRenderer.getStringWidth(version) * 2 + 4;
                 glDisable(GL_TEXTURE_2D);
                 while (!done) {
                     ProgressBar first = null, penult = null, last = null;
@@ -395,19 +368,22 @@ public class CustomSplash {
 
                     glPushMatrix();
                     setColor(fontColor);
-                    float textPadding = fontRenderer.getStringWidth(getForgeVersionString()) * 2 * scale + 4 * scale;
+                    float textPadding = versionPadding * scale;
                     glTranslatef(w - textPadding, h - 20 * scale, 0);
                     glScalef(2 * scale, 2 * scale, 1);
                     glEnable(GL_TEXTURE_2D);
-                    fontRenderer.drawString(getForgeVersionString(), 0, 0, fontColor);
+                    fontRenderer.drawString(version, 0, 0, fontColor);
                     glDisable(GL_TEXTURE_2D);
                     glPopMatrix();
 
                     angle += 1;
 
                     mutex.acquireUninterruptibly();
-                    Display.update();
-                    mutex.release();
+                    try {
+                        Display.update();
+                    } finally {
+                        mutex.release();
+                    }
 
                     if (pause) {
                         clearGL();
@@ -421,24 +397,6 @@ public class CustomSplash {
                     Display.sync(Frame);
                 }
                 clearGL();
-            }
-
-            public String getForgeVersionString() {
-                String mcVersion = Loader.instance()
-                    .getMinecraftModContainer()
-                    .getVersion();
-
-                String forgeVersion = Loader.instance()
-                    .getModList()
-                    .stream()
-                    .filter(
-                        mod -> mod.getModId()
-                            .equals("Forge"))
-                    .map(ModContainer::getVersion)
-                    .findFirst()
-                    .orElse("Unknown");
-
-                return mcVersion + "-" + forgeVersion;
             }
 
             public String getString() {
@@ -511,8 +469,13 @@ public class CustomSplash {
             }
 
             private void drawMemoryBar() {
-                int cpuUsage = getSystemCpuUsage();
-                String cpuText = cpuUsage >= 0 ? ("CPU : " + getCpuString(cpuUsage)) : "CPU: N/A";
+                long now = System.nanoTime();
+                if (cpuText == null || now - cpuSampleTime >= 500_000_000L) {
+                    OperatingSystemMXBean os = ManagementFactory.getPlatformMXBean(OperatingSystemMXBean.class);
+                    double load = os == null ? -1 : os.getSystemCpuLoad();
+                    cpuText = load >= 0 ? "CPU : " + getCpuString((int) (load * 100)) : "CPU: N/A";
+                    cpuSampleTime = now;
+                }
 
                 int maxMemory = bytesToMb(
                     Runtime.getRuntime()
@@ -638,16 +601,6 @@ public class CustomSplash {
 
             public String getCpuString(int cpu) {
                 return StringUtils.leftPad(Integer.toString(cpu), 3, ' ') + " %";
-            }
-
-            public int getSystemCpuUsage() {
-                com.sun.management.OperatingSystemMXBean os = (com.sun.management.OperatingSystemMXBean) java.lang.management.ManagementFactory
-                    .getOperatingSystemMXBean();
-
-                double load = os.getSystemCpuLoad();
-                if (load < 0) return -1;
-
-                return (int) (load * 100);
             }
 
             public void setGL() {
@@ -800,15 +753,11 @@ public class CustomSplash {
         enabled = false;
         config.setProperty("enabled", "false");
 
-        FileWriter w = null;
-        try {
-            w = new FileWriter(configFile);
+        try (Writer w = Files.newBufferedWriter(configFile.toPath(), StandardCharsets.UTF_8)) {
             config.store(w, "Splash screen properties");
         } catch (IOException e) {
             FMLLog.log(Level.ERROR, e, "Could not save the splash.properties file");
             return false;
-        } finally {
-            IOUtils.closeQuietly(w);
         }
         return true;
     }
@@ -997,8 +946,12 @@ public class CustomSplash {
     }
 
     public static InputStream open(ResourceLocation loc) throws IOException {
-        if (miscPack.resourceExists(loc)) {
-            return miscPack.getInputStream(loc);
+        return open(loc, miscPack);
+    }
+
+    public static InputStream open(ResourceLocation loc, IResourcePack override) throws IOException {
+        if (override.resourceExists(loc)) {
+            return override.getInputStream(loc);
         } else if (fmlPack.resourceExists(loc)) {
             return fmlPack.getInputStream(loc);
         }

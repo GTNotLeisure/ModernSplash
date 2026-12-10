@@ -12,6 +12,7 @@ import com.gtnewhorizon.gtnhmixins.IEarlyMixinLoader;
 import cpw.mods.fml.relauncher.IFMLLoadingPlugin;
 
 @IFMLLoadingPlugin.MCVersion("1.7.10")
+@IFMLLoadingPlugin.TransformerExclusions("gkappa.modernsplash.reload.sdl.")
 public class MSLoadingPlugin implements IFMLLoadingPlugin, IEarlyMixinLoader {
 
     public static long expectedTime = 0;
@@ -36,6 +37,8 @@ public class MSLoadingPlugin implements IFMLLoadingPlugin, IEarlyMixinLoader {
             mixins.add("FMLClientHandlerMixin");
             mixins.add("MinecraftMixin");
             mixins.add("TextureUtilMixin");
+            mixins.add("ReloadableResourceManagerMixin");
+            mixins.add("ResourceLocationMixin");
         }
         return mixins;
     }
