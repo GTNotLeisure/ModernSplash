@@ -23,6 +23,7 @@ import org.lwjgl.opengl.GL30;
 import org.lwjgl.opengl.GLContext;
 
 import gkappa.modernsplash.CustomSplash;
+import gkappa.modernsplash.SplashProperties;
 import gkappa.modernsplash.SplashTheme;
 import gkappa.modernsplash.reload.sdl.SdlReloadDisplay;
 
@@ -31,6 +32,12 @@ public class ReloadRenderer implements AutoCloseable {
     private int logo;
     private float aspect;
     private SplashTheme theme;
+
+    public ReloadRenderer() {}
+
+    public ReloadRenderer(SplashTheme theme) {
+        this.theme = theme;
+    }
 
     public ReloadDisplay openDisplay(DoubleSupplier progress, long start) {
         return openDisplay(progress, start, new ReloadFocus(false));
@@ -46,13 +53,19 @@ public class ReloadRenderer implements AutoCloseable {
 
     public void draw(float progress, float logoAlpha, float backgroundAlpha, float barAlpha,
         boolean showPreviousFrame) {
+        draw(progress, logoAlpha, backgroundAlpha, barAlpha, showPreviousFrame, true);
+    }
+
+    public void drawPreview(float progress, float logoAlpha, float backgroundAlpha, float barAlpha) {
+        draw(progress, logoAlpha, backgroundAlpha, barAlpha, false, false);
+    }
+
+    private void draw(float progress, float logoAlpha, float backgroundAlpha, float barAlpha, boolean showPreviousFrame,
+        boolean directToDisplay) {
         int width = Display.getWidth();
         int height = Display.getHeight();
         if (width <= 0 || height <= 0) return;
-        if (theme == null) {
-            File file = new File(Minecraft.getMinecraft().mcDataDir, "config/splash.properties");
-            theme = SplashTheme.from(SplashTheme.read(file));
-        }
+        if (theme == null) theme = SplashTheme.from(SplashProperties.read());
         boolean separateTargets = GLContext.getCapabilities().OpenGL30
             || GLContext.getCapabilities().GL_ARB_framebuffer_object;
         int target = separateTargets ? GL30.GL_DRAW_FRAMEBUFFER : GL30.GL_FRAMEBUFFER;
@@ -71,7 +84,7 @@ public class ReloadRenderer implements AutoCloseable {
         GL11.glPushMatrix();
         GL11.glLoadIdentity();
         try {
-            OpenGlHelper.func_153171_g(target, 0);
+            if (directToDisplay) OpenGlHelper.func_153171_g(target, 0);
             if (program != 0) OpenGlHelper.func_153161_d(0);
             GL11.glViewport(0, 0, width, height);
             GL11.glDisable(GL11.GL_DEPTH_TEST);
@@ -143,9 +156,10 @@ public class ReloadRenderer implements AutoCloseable {
             GL11.glPopMatrix();
             GL11.glMatrixMode(GL11.GL_PROJECTION);
             GL11.glPopMatrix();
+            // Restore the framebuffer before its saved draw buffer selection.
+            if (directToDisplay) OpenGlHelper.func_153171_g(target, framebuffer);
             GL11.glPopAttrib();
             if (program != 0) OpenGlHelper.func_153161_d(program);
-            OpenGlHelper.func_153171_g(target, framebuffer);
         }
     }
 

@@ -19,11 +19,13 @@ import cpw.mods.fml.common.eventhandler.SubscribeEvent;
 import cpw.mods.fml.relauncher.FMLLaunchHandler;
 import cpw.mods.fml.relauncher.Side;
 import cpw.mods.fml.relauncher.SideOnly;
+import gkappa.modernsplash.gui.SplashGuiFactory;
 
 @Mod(
     modid = Reference.MOD_ID,
     name = Reference.MOD_NAME,
     useMetadata = true,
+    guiFactory = SplashGuiFactory.NAME,
     version = Reference.MOD_VERSION,
     dependencies = Reference.MOD_DEPENDENCIES)
 public class ModernSplash {
@@ -32,12 +34,12 @@ public class ModernSplash {
 
     public static long doneTime = 0;
 
-    boolean triggered = false;
-    boolean trueFullscreen;
+    private boolean triggered = false;
+    private boolean trueFullscreen;
 
-    long startupTime;
-    boolean hasBeenMainMenu = false;
-    boolean hasLeftMainMenu = false;
+    private long startupTime;
+    private boolean hasBeenMainMenu = false;
+    private boolean hasLeftMainMenu = false;
     @Instance(Reference.MOD_ID)
     public static ModernSplash _instance;
 
@@ -58,7 +60,7 @@ public class ModernSplash {
     @SideOnly(Side.CLIENT)
     @SubscribeEvent
     public void onGuiOpen(GuiOpenEvent event) {
-        if (!triggered && CustomSplash.enableTimer && event.gui instanceof GuiMainMenu) {
+        if (!triggered && event.gui instanceof GuiMainMenu) {
             triggered = true;
 
             Minecraft.getMinecraft().gameSettings.fullScreen = trueFullscreen;
@@ -70,6 +72,7 @@ public class ModernSplash {
                     .isFullScreen();
             }
 
+            if (!CustomSplash.enableTimer) return;
             startupTime = ManagementFactory.getRuntimeMXBean()
                 .getUptime();
             LOGGER.info("Startup took " + startupTime + "ms.");
@@ -83,7 +86,7 @@ public class ModernSplash {
     @SideOnly(Side.CLIENT)
     @SubscribeEvent
     public void onGuiDraw(GuiScreenEvent.DrawScreenEvent event) {
-        if (!hasLeftMainMenu && CustomSplash.enableTimer && event.gui instanceof GuiMainMenu) {
+        if (!hasLeftMainMenu && startupTime > 0 && CustomSplash.enableTimer && event.gui instanceof GuiMainMenu) {
             hasBeenMainMenu = true;
 
             if (CustomSplash.displayStartupTimeOnMainMenu) {

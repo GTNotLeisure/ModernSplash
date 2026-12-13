@@ -4,16 +4,14 @@ import static org.lwjgl.opengl.GL11.*;
 import static org.lwjgl.opengl.GL12.*;
 
 import java.awt.image.BufferedImage;
+import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.PrintStream;
 import java.io.PrintWriter;
-import java.io.Writer;
 import java.lang.management.ManagementFactory;
 import java.nio.IntBuffer;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.util.Iterator;
 import java.util.Properties;
 import java.util.concurrent.Semaphore;
@@ -33,12 +31,9 @@ import net.minecraft.client.resources.IResourcePack;
 import net.minecraft.crash.CrashReport;
 import net.minecraft.launchwrapper.Launch;
 import net.minecraft.util.ResourceLocation;
-import net.minecraftforge.common.ForgeVersion;
 
 import org.apache.commons.io.IOUtils;
-import org.apache.commons.lang3.StringUtils;
 import org.apache.logging.log4j.Level;
-import org.embeddedt.archaicfix.config.ArchaicConfig;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.LWJGLException;
 import org.lwjgl.opengl.Display;
@@ -47,17 +42,15 @@ import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.SharedDrawable;
 import org.lwjgl.util.glu.GLU;
 
-import com.sun.management.OperatingSystemMXBean;
-
 import cpw.mods.fml.client.FMLClientHandler;
 import cpw.mods.fml.common.EnhancedRuntimeException;
 import cpw.mods.fml.common.FMLCommonHandler;
 import cpw.mods.fml.common.FMLLog;
 import cpw.mods.fml.common.ICrashCallable;
-import cpw.mods.fml.common.Loader;
 import cpw.mods.fml.common.ProgressManager;
 import cpw.mods.fml.common.ProgressManager.ProgressBar;
 import cpw.mods.fml.common.asm.FMLSanityChecker;
+import gkappa.modernsplash.StartupRenderer.Stage;
 
 /**
  * @deprecated not a stable API, will break, don't use this yet
@@ -75,122 +68,65 @@ public class CustomSplash {
     public static int angle = 0;
     public static int Frame = 120;
     public static final Lock lock = new ReentrantLock(true);
-    public static SplashFontRenderer fontRenderer;
+    private static StartupRenderer renderer;
 
     public static final IResourcePack mcPack = Minecraft.getMinecraft().mcDefaultResourcePack;
     public static final IResourcePack fmlPack = createResourcePack(FMLSanityChecker.fmlLocation);
     public static IResourcePack miscPack;
 
-    public static Texture fontTexture;
-    public static Texture logoTexture;
-    public static Texture forgeTexture;
-
     public static Properties config;
 
     public static boolean enabled;
-    public static boolean forgeLogo;
-    public static boolean rotate;
-    public static int logoOffset;
-    public static int backgroundColor;
-    public static int fontColor;
-    public static int logoColor;
-    public static int barBorderColor;
-    public static int barColor;
-    public static int barBackgroundColor;
-    public static boolean showMemory;
-    public static boolean showArchFixMemory;
-    public static boolean showTotalMemoryLine;
-
     public static boolean displayStartupTimeOnMainMenu = true;
     public static boolean enableTimer = true;
-    public static int memoryGoodColor;
-    public static int memoryWarnColor;
-    public static int memoryLowColor;
-    public static float memoryColorPercent;
-    public static long memoryColorChangeTime;
     public static final Semaphore mutex = new Semaphore(1);
 
-    public static String getString(String name, String def) {
-        String value = config.getProperty(name, def);
-        config.setProperty(name, value);
-        return value;
+    public static void saveAndApply(Properties changes) throws IOException {
+        Properties properties = SplashProperties.read();
+        properties.putAll(changes);
+        SplashConfig settings = SplashConfig.from(properties);
+        if (assetsChanged(properties)) {
+            glPushAttrib(GL_ALL_ATTRIB_BITS);
+            try (StartupRenderer ignored = new StartupRenderer(settings)) {
+                // Validate new artwork before committing it to the startup configuration.
+            } finally {
+                glPopAttrib();
+            }
+        }
+        SplashProperties.save(properties);
+        apply(properties, settings);
     }
 
-    public static boolean getBool(String name, boolean def) {
-        return Boolean.parseBoolean(getString(name, Boolean.toString(def)));
+    private static boolean assetsChanged(Properties properties) {
+        if (config == null) return true;
+        for (String key : new String[] { "logoTexture", "fontTexture", "forgeTexture", "resourcePackPath", "forgeLogo",
+            "enabled" }) {
+            if (!properties.getProperty(key)
+                .equals(config.getProperty(key))) return true;
+        }
+        return false;
     }
 
-    public static int getInt(String name, int def) {
-        return Integer.decode(getString(name, Integer.toString(def)));
-    }
-
-    public static int getHex(String name, int def) {
-        return Integer.decode(
-            getString(
-                name,
-                "0x" + Integer.toString(def, 16)
-                    .toUpperCase()));
+    private static void apply(Properties properties, SplashConfig settings) {
+        config = properties;
+        enableTimer = settings.enableTimer();
+        displayStartupTimeOnMainMenu = settings.timeOnMainMenu();
+        enabled = settings.enabled() && (!FMLClientHandler.instance()
+            .hasOptifine() || Launch.blackboard.containsKey("optifine.ForgeSplashCompatible"));
+        SplashTheme theme = settings.theme();
+        miscPack = createResourcePack(new File(Minecraft.getMinecraft().mcDataDir, theme.resourcePackPath()));
     }
 
     public static void start() {
         done = false;
-        // Disabled debug reset: the delayed splash experiment is currently turned off.
-        // finishRequested = false;
-        File configFile = new File(Minecraft.getMinecraft().mcDataDir, "config/splash.properties");
-        config = SplashTheme.read(configFile);
-        SplashTheme theme = SplashTheme.from(config);
-
-        // Enable if we have the flag, and there's either no optifine, or optifine has added a key to the blackboard
-        // ("optifine.ForgeSplashCompatible")
-        // Optifine authors - add this key to the blackboard if you feel your modifications are now compatible with this
-        // code.
-        enabled = getBool("enabled", true) && ((!FMLClientHandler.instance()
-            .hasOptifine()) || Launch.blackboard.containsKey("optifine.ForgeSplashCompatible"));
-        rotate = getBool("rotate", false);
-        forgeLogo = getBool("forgeLogo", false);
-        showMemory = getBool("showMemory", true);
-        showArchFixMemory = getBool("showArchFixMemory", true);
-        showTotalMemoryLine = getBool("showTotalMemoryLine", false);
-        enableTimer = getBool("enableTimer", true);
-
-        logoOffset = getInt("logoOffset", 0);
-
-        backgroundColor = theme.background();
-        fontColor = getHex("font", 0xFFFFFF);
-        logoColor = theme.logo();
-        barBorderColor = theme.barBorder();
-        barColor = theme.bar();
-        barBackgroundColor = theme.barBackground();
-        memoryGoodColor = getHex("memoryGood", 0x337D23);
-        memoryWarnColor = getHex("memoryWarn", 0x337D23);
-        memoryLowColor = getHex("memoryLow", 0x337D23);
-
-        displayStartupTimeOnMainMenu = getBool("timeOnMainMenu", true);
-
-        int fontColorNight = getHex("fontDark", 0x606060);
-        int memoryGoodColorNight = getHex("memoryGoodDark", 0x4E4E4E);
-        int memoryWarnColorNight = getHex("memoryWarnDark", 0x4E4E4E);
-        int memoryLowColorNight = getHex("memoryLowDark", 0x4E4E4E);
-
-        if (theme.dark()) {
-            fontColor = fontColorNight;
-            memoryGoodColor = memoryGoodColorNight;
-            memoryWarnColor = memoryWarnColorNight;
-            memoryLowColor = memoryLowColorNight;
-        }
-        final ResourceLocation fontLoc = new ResourceLocation(getString("fontTexture", "textures/font/ascii.png"));
-        final ResourceLocation logoLoc = theme.logoTexture();
-        final ResourceLocation forgeLoc = new ResourceLocation(getString("forgeTexture", "fml:textures/gui/forge.gif"));
-
-        File miscPackFile = new File(Minecraft.getMinecraft().mcDataDir, theme.resourcePackPath());
-
-        try (Writer w = Files.newBufferedWriter(configFile.toPath(), StandardCharsets.UTF_8)) {
-            config.store(w, "Splash screen properties");
+        Properties properties = SplashProperties.read();
+        SplashConfig settings = SplashConfig.from(properties);
+        apply(properties, settings);
+        try {
+            SplashProperties.save(properties);
         } catch (IOException e) {
             FMLLog.log(Level.ERROR, e, "Could not save the splash.properties file");
         }
-
-        miscPack = createResourcePack(miscPackFile);
 
         if (!enabled) return;
         // getting debug info out of the way, while we still can
@@ -238,26 +174,12 @@ public class CustomSplash {
             e.printStackTrace();
             throw new RuntimeException(e);
         }
-        Thread mainThread = Thread.currentThread();
         thread = new Thread(new Runnable() {
 
-            public final int barWidth = 400;
-            public final int barHeight = 20;
-            public final int textHeight2 = 20;
-            public final int barOffset = 45;
-            private long cpuSampleTime;
-            private String cpuText;
-
+            @Override
             public void run() {
                 setGL();
-                fontTexture = new Texture(fontLoc);
-                logoTexture = new Texture(logoLoc);
-                forgeTexture = new Texture(forgeLoc);
-                glEnable(GL_TEXTURE_2D);
-                fontRenderer = new SplashFontRenderer();
-                String version = Loader.MC_VERSION + "-" + ForgeVersion.getVersion();
-                int versionPadding = fontRenderer.getStringWidth(version) * 2 + 4;
-                glDisable(GL_TEXTURE_2D);
+                renderer = new StartupRenderer(settings);
                 while (!done) {
                     ProgressBar first = null, penult = null, last = null;
                     Iterator<ProgressBar> i = ProgressManager.barIterator();
@@ -269,114 +191,17 @@ public class CustomSplash {
                         }
                     }
 
-                    glClear(GL_COLOR_BUFFER_BIT);
-
-                    int w = Display.getWidth();
-                    int h = Display.getHeight();
-                    float scale = Math.min(w / 640f, h / 480f);
-                    float centerX = w / 2f;
-                    float centerY = h / 2f;
-
-                    glViewport(0, 0, w, h);
-                    glMatrixMode(GL_PROJECTION);
-                    glLoadIdentity();
-                    glOrtho(0, w, h, 0, -1, 1);
-                    glMatrixMode(GL_MODELVIEW);
-                    glLoadIdentity();
-
-                    float logoSize = 256 * scale;
-                    setColor(logoColor);
-                    glEnable(GL_TEXTURE_2D);
-                    logoTexture.bind();
-                    glBegin(GL_QUADS);
-                    logoTexture.texCoord(0, 0, 0);
-                    glVertex2f(centerX - logoSize, centerY - logoSize);
-                    logoTexture.texCoord(0, 0, 1);
-                    glVertex2f(centerX - logoSize, centerY + logoSize);
-                    logoTexture.texCoord(0, 1, 1);
-                    glVertex2f(centerX + logoSize, centerY + logoSize);
-                    logoTexture.texCoord(0, 1, 0);
-                    glVertex2f(centerX + logoSize, centerY - logoSize);
-                    glEnd();
-                    glDisable(GL_TEXTURE_2D);
-
-                    if (showMemory) {
-                        glPushMatrix();
-                        glTranslatef(centerX - (400 * scale) / 2, 20 * scale, 0);
-                        glScalef(scale, scale, 1);
-                        drawMemoryBar();
-                        glPopMatrix();
-                    }
-
-                    if (enableTimer) {
-                        glPushMatrix();
-                        setColor(fontColor);
-                        glTranslatef(4 * scale, h - 20 * scale, 0);
-                        glScalef(2 * scale, 2 * scale, 1);
-                        glEnable(GL_TEXTURE_2D);
-                        fontRenderer.drawString(getString(), 0, 0, fontColor);
-                        glDisable(GL_TEXTURE_2D);
-                        glPopMatrix();
-                    }
-
-                    if (first != null) {
-                        glPushMatrix();
-                        glTranslatef(centerX - (400 * scale) / 2, h - 180 * scale, 0);
-                        glScalef(scale, scale, 1);
-                        drawBar(first);
-                        if (penult != null) {
-                            glTranslatef(0, 45, 0);
-                            drawBar(penult);
-                        }
-                        if (last != null) {
-                            glTranslatef(0, 45, 0);
-                            drawBar(last);
-                        }
-                        glPopMatrix();
-                    }
-
-                    if (forgeLogo) {
-                        float fw = (float) forgeTexture.getWidth() / 2f * scale;
-                        float fh = (float) forgeTexture.getHeight() / 2f * scale;
-
-                        float yOffset = 20 * scale;
-
-                        glPushMatrix();
-                        if (rotate) {
-                            float sh = Math.max(fw, fh);
-                            glTranslatef(w - sh - logoOffset * scale, h - sh - logoOffset * scale - yOffset, 0);
-                            glRotatef(angle, 0, 0, 1);
-                        } else {
-                            glTranslatef(w - fw - logoOffset * scale, h - fh - logoOffset * scale - yOffset, 0);
-                        }
-                        int f = (int) (angle * ((float) forgeTexture.getFrames() / Frame) % forgeTexture.getFrames());
-                        glEnable(GL_TEXTURE_2D);
-                        forgeTexture.bind();
-                        glBegin(GL_QUADS);
-                        forgeTexture.texCoord(f, 0, 0);
-                        glVertex2f(-fw, -fh);
-                        forgeTexture.texCoord(f, 0, 1);
-                        glVertex2f(-fw, fh);
-                        forgeTexture.texCoord(f, 1, 1);
-                        glVertex2f(fw, fh);
-                        forgeTexture.texCoord(f, 1, 0);
-                        glVertex2f(fw, -fh);
-                        glEnd();
-                        glDisable(GL_TEXTURE_2D);
-                        glPopMatrix();
-                    }
-
-                    glPushMatrix();
-                    setColor(fontColor);
-                    float textPadding = versionPadding * scale;
-                    glTranslatef(w - textPadding, h - 20 * scale, 0);
-                    glScalef(2 * scale, 2 * scale, 1);
-                    glEnable(GL_TEXTURE_2D);
-                    fontRenderer.drawString(version, 0, 0, fontColor);
-                    glDisable(GL_TEXTURE_2D);
-                    glPopMatrix();
-
-                    angle += 1;
+                    long elapsed = ModernSplash.doneTime > 0 ? ModernSplash.doneTime
+                        : ManagementFactory.getRuntimeMXBean()
+                            .getUptime();
+                    renderer.draw(
+                        Display.getWidth(),
+                        Display.getHeight(),
+                        elapsed,
+                        angle++,
+                        Stage.from(first),
+                        Stage.from(penult),
+                        Stage.from(last));
 
                     mutex.acquireUninterruptibly();
                     try {
@@ -399,210 +224,6 @@ public class CustomSplash {
                 clearGL();
             }
 
-            public String getString() {
-                long startupTime = ManagementFactory.getRuntimeMXBean()
-                    .getUptime();
-
-                if (ModernSplash.doneTime > 0) startupTime = ModernSplash.doneTime;
-
-                long minutes = (startupTime / 1000) / 60;
-                long seconds = (startupTime / 1000) % 60;
-
-                String str = "Startup: " + minutes + "m " + seconds + "s";
-
-                if (MSLoadingPlugin.expectedTime > 0) {
-                    long ex_minutes = (MSLoadingPlugin.expectedTime / 1000) / 60;
-                    long ex_seconds = (MSLoadingPlugin.expectedTime / 1000) % 60;
-
-                    str += " / ~" + ex_minutes + "m " + ex_seconds + "s";
-                }
-
-                return str;
-            }
-
-            public void setColor(int color) {
-                glColor3ub((byte) ((color >> 16) & 0xFF), (byte) ((color >> 8) & 0xFF), (byte) (color & 0xFF));
-            }
-
-            public void drawBox(int w, int h) {
-                glBegin(GL_QUADS);
-                glVertex2f(0, 0);
-                glVertex2f(0, h);
-                glVertex2f(w, h);
-                glVertex2f(w, 0);
-                glEnd();
-            }
-
-            public void drawBar(ProgressBar b) {
-                String progress = b.getStep() + "/" + b.getSteps();
-                glPushMatrix();
-                // title - message
-                setColor(fontColor);
-                glScalef(2, 2, 1);
-                glEnable(GL_TEXTURE_2D);
-                fontRenderer.drawString(b.getTitle() + " " + progress + " - " + b.getMessage(), 0, 0, fontColor);
-                glDisable(GL_TEXTURE_2D);
-                glPopMatrix();
-                // border
-                glPushMatrix();
-                glTranslatef(0, textHeight2, 0);
-                setColor(barBorderColor);
-                drawBox(barWidth, barHeight);
-                // interior
-                setColor(barBackgroundColor);
-                glTranslatef(2, 2, 0);
-                drawBox(barWidth - 4, barHeight - 4);
-                // slidy part
-                setColor(barColor);
-                glTranslatef(2, 2, 0);
-                drawBox((barWidth - 8) * (b.getStep() + 1) / (b.getSteps() + 1), barHeight - 8); // Step can sometimes
-                                                                                                 // be 0.
-                // progress text
-                /*
-                 * glTranslatef(((float)barWidth - 2) / 2 - fontRenderer.getStringWidth(progress), 2, 0);
-                 * setColor(fontColor);
-                 * glScalef(2, 2, 1);
-                 * glEnable(GL_TEXTURE_2D);
-                 * fontRenderer.drawString(progress, 0, 0, 0x000000);
-                 */
-                glPopMatrix();
-            }
-
-            private void drawMemoryBar() {
-                long now = System.nanoTime();
-                if (cpuText == null || now - cpuSampleTime >= 500_000_000L) {
-                    OperatingSystemMXBean os = ManagementFactory.getPlatformMXBean(OperatingSystemMXBean.class);
-                    double load = os == null ? -1 : os.getSystemCpuLoad();
-                    cpuText = load >= 0 ? "CPU : " + getCpuString((int) (load * 100)) : "CPU: N/A";
-                    cpuSampleTime = now;
-                }
-
-                int maxMemory = bytesToMb(
-                    Runtime.getRuntime()
-                        .maxMemory());
-                int totalMemory = bytesToMb(
-                    Runtime.getRuntime()
-                        .totalMemory());
-                int freeMemory = bytesToMb(
-                    Runtime.getRuntime()
-                        .freeMemory());
-                int usedMemory = totalMemory - freeMemory;
-                float usedMemoryPercent = usedMemory / (float) maxMemory;
-                String progress = getMemoryString(usedMemory) + " / " + getMemoryString(maxMemory);
-
-                boolean useArchaic = showArchFixMemory && Loader.isModLoaded("archaicfix")
-                    && ArchaicConfig.showSplashMemoryBar;
-
-                glPushMatrix();
-                setColor(fontColor);
-                glScalef(2, 2, 1);
-                glEnable(GL_TEXTURE_2D);
-                if (useArchaic) {
-                    // title - separate line
-                    fontRenderer.drawString("Memory Used / Total" + "  " + cpuText, 0, 0, fontColor);
-                    glDisable(GL_TEXTURE_2D);
-                    glPopMatrix();
-
-                    // border
-                    glPushMatrix();
-                    glTranslatef(0, textHeight2, 0);
-                    setColor(barBorderColor);
-                    drawBox(barWidth, barHeight);
-
-                    // interior
-                    setColor(barBackgroundColor);
-                    glTranslatef(2, 2, 0);
-                    drawBox(barWidth - 4, barHeight - 4);
-
-                    // update memory color
-                    long time = System.currentTimeMillis();
-                    if (usedMemoryPercent > memoryColorPercent || (time - memoryColorChangeTime > 1000)) {
-                        memoryColorChangeTime = time;
-                        memoryColorPercent = usedMemoryPercent;
-                    }
-
-                    int memoryBarColor;
-                    if (memoryColorPercent < 0.75f) memoryBarColor = memoryGoodColor;
-                    else if (memoryColorPercent < 0.85f) memoryBarColor = memoryWarnColor;
-                    else memoryBarColor = memoryLowColor;
-
-                    // total memory line
-                    setColor(barColor);
-                    glPushMatrix();
-                    glTranslatef((float) ((barWidth - 2) * (totalMemory)) / (maxMemory) - 2, 0, 0);
-                    drawBox(2, barHeight - 4);
-                    glPopMatrix();
-
-                    // used memory bar
-                    setColor(memoryBarColor);
-                    glTranslatef(2, 2, 0);
-                    drawBox((barWidth - 8) * (usedMemory) / (maxMemory), barHeight - 8);
-
-                    // progress text centered on bar
-                    glTranslatef(((float) barWidth - 2) / 2 - fontRenderer.getStringWidth(progress), -1, 0);
-                    setColor(fontColor);
-                    glScalef(2, 2, 1);
-                    glEnable(GL_TEXTURE_2D);
-                    fontRenderer.drawString(progress, 0, 0, fontColor);
-
-                } else {
-                    // title and progress in one line
-                    String text = "Memory Usage : " + progress + "  " + cpuText;
-                    int textWidth = fontRenderer.getStringWidth(text);
-                    int textX = (barWidth - textWidth * 2) / 4;
-
-                    fontRenderer.drawString(text, textX, 0, fontColor);
-                    glDisable(GL_TEXTURE_2D);
-                    glPopMatrix();
-
-                    // border
-                    glPushMatrix();
-                    glTranslatef(0, textHeight2, 0);
-                    setColor(barBorderColor);
-                    drawBox(barWidth, barHeight);
-
-                    // interior
-                    setColor(barBackgroundColor);
-                    glTranslatef(2, 2, 0);
-                    drawBox(barWidth - 4, barHeight - 4);
-
-                    // update memory color
-                    long time = System.currentTimeMillis();
-                    if (usedMemoryPercent > memoryColorPercent || (time - memoryColorChangeTime > 1000)) {
-                        memoryColorChangeTime = time;
-                        memoryColorPercent = usedMemoryPercent;
-                    }
-
-                    int memoryBarColor;
-                    if (memoryColorPercent < 0.75f) memoryBarColor = memoryGoodColor;
-                    else if (memoryColorPercent < 0.85f) memoryBarColor = memoryWarnColor;
-                    else memoryBarColor = memoryLowColor;
-
-                    // optional total memory line
-                    if (showTotalMemoryLine) {
-                        setColor(barColor);
-                        glPushMatrix();
-                        glTranslatef((float) ((barWidth - 8) * (totalMemory)) / (maxMemory) - 2, 2, 0);
-                        drawBox(2, barHeight - 8);
-                        glPopMatrix();
-                    }
-
-                    // used memory bar
-                    setColor(memoryBarColor);
-                    glTranslatef(2, 2, 0);
-                    drawBox((barWidth - 8) * (usedMemory) / (maxMemory), barHeight - 8);
-                }
-                glPopMatrix();
-            }
-
-            public String getMemoryString(int memory) {
-                return StringUtils.leftPad(Integer.toString(memory), 4, ' ') + " MB";
-            }
-
-            public String getCpuString(int cpu) {
-                return StringUtils.leftPad(Integer.toString(cpu), 3, ' ') + " %";
-            }
-
             public void setGL() {
                 lock.lock();
                 try {
@@ -612,11 +233,6 @@ public class CustomSplash {
                     e.printStackTrace();
                     throw new RuntimeException(e);
                 }
-                glClearColor(
-                    (float) ((backgroundColor >> 16) & 0xFF) / 0xFF,
-                    (float) ((backgroundColor >> 8) & 0xFF) / 0xFF,
-                    (float) (backgroundColor & 0xFF) / 0xFF,
-                    1);
                 glDisable(GL_LIGHTING);
                 glDisable(GL_DEPTH_TEST);
                 glEnable(GL_BLEND);
@@ -713,9 +329,8 @@ public class CustomSplash {
             d.releaseContext();
             Display.getDrawable()
                 .makeCurrent();
-            fontTexture.delete();
-            logoTexture.delete();
-            forgeTexture.delete();
+            renderer.close();
+            renderer = null;
         } catch (Exception e) {
             e.printStackTrace();
             if (disableSplash()) {
@@ -746,15 +361,10 @@ public class CustomSplash {
     }
 
     public static boolean disableSplash() {
-        File configFile = new File(Minecraft.getMinecraft().mcDataDir, "config/splash.properties");
-        File parent = configFile.getParentFile();
-        if (!parent.exists()) parent.mkdirs();
-
         enabled = false;
         config.setProperty("enabled", "false");
-
-        try (Writer w = Files.newBufferedWriter(configFile.toPath(), StandardCharsets.UTF_8)) {
-            config.store(w, "Splash screen properties");
+        try {
+            SplashProperties.save(config);
         } catch (IOException e) {
             FMLLog.log(Level.ERROR, e, "Could not save the splash.properties file");
             return false;
@@ -782,29 +392,42 @@ public class CustomSplash {
         public final int size;
 
         public Texture(ResourceLocation location) {
-            InputStream s = null;
-            try {
-                this.location = location;
-                s = open(location);
-                ImageInputStream stream = ImageIO.createImageInputStream(s);
+            this(location, miscPack);
+        }
+
+        public Texture(ResourceLocation location, IResourcePack pack) {
+            this.location = location;
+            int allocated = 0;
+            try (InputStream source = open(location, pack);
+                ImageInputStream stream = ImageIO.createImageInputStream(source)) {
                 Iterator<ImageReader> readers = ImageIO.getImageReaders(stream);
                 if (!readers.hasNext()) throw new IOException("No suitable reader found for image" + location);
                 ImageReader reader = readers.next();
-                reader.setInput(stream);
-                frames = reader.getNumImages(true);
-                BufferedImage[] images = new BufferedImage[frames];
-                for (int i = 0; i < frames; i++) {
-                    images[i] = reader.read(i);
+                BufferedImage[] images;
+                try {
+                    reader.setInput(stream);
+                    frames = reader.getNumImages(true);
+                    images = new BufferedImage[frames];
+                    for (int i = 0; i < frames; i++) {
+                        images[i] = reader.read(i);
+                    }
+                } finally {
+                    reader.dispose();
                 }
-                reader.dispose();
                 int size = 1;
                 width = images[0].getWidth();
                 height = images[0].getHeight();
-                while ((size / width) * (size / height) < frames) size *= 2;
+                if ((long) width * height > buf.capacity()) throw new IOException("Image is too large: " + location);
+                int limit = glGetInteger(GL_MAX_TEXTURE_SIZE);
+                while ((size / width) * (size / height) < frames) {
+                    size *= 2;
+                    if (size > limit) throw new IOException("Texture atlas is too large: " + location);
+                }
                 this.size = size;
                 glEnable(GL_TEXTURE_2D);
                 synchronized (CustomSplash.class) {
                     name = glGenTextures();
+                    allocated = name;
                     glBindTexture(GL_TEXTURE_2D, name);
                 }
                 glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
@@ -846,11 +469,9 @@ public class CustomSplash {
                 }
                 glBindTexture(GL_TEXTURE_2D, 0);
                 glDisable(GL_TEXTURE_2D);
-            } catch (IOException e) {
-                e.printStackTrace();
-                throw new RuntimeException(e);
-            } finally {
-                IOUtils.closeQuietly(s);
+            } catch (IOException | RuntimeException e) {
+                if (allocated != 0) glDeleteTextures(allocated);
+                throw new IllegalArgumentException("Could not load " + location, e);
             }
         }
 
@@ -890,7 +511,6 @@ public class CustomSplash {
             int currentFrame = frame % frames;
             int columns = size / width;
             return width * (currentFrame % columns + u) / size;
-            // return u;
         }
 
         public float getV(int frame, float v) {
@@ -898,7 +518,6 @@ public class CustomSplash {
             int columns = size / width;
             int row = currentFrame / columns;
             return height * (row + v) / size;
-            // return v;
         }
 
         public void texCoord(int frame, float u, float v) {
@@ -908,20 +527,28 @@ public class CustomSplash {
 
     public static class SplashFontRenderer extends FontRenderer {
 
-        public SplashFontRenderer() {
-            super(Minecraft.getMinecraft().gameSettings, fontTexture.getLocation(), null, false);
+        private final Texture texture;
+        private final IResourcePack pack;
+
+        public SplashFontRenderer(Texture texture, IResourcePack pack) {
+            super(Minecraft.getMinecraft().gameSettings, texture.getLocation(), null, false);
+            this.texture = texture;
+            this.pack = pack;
             super.onResourceManagerReload(null);
         }
 
         @Override
         protected void bindTexture(ResourceLocation location) {
-            if (location != locationFontTexture) throw new IllegalArgumentException();
-            fontTexture.bind();
+            // FontRenderer calls this before the subclass fields are initialized.
+            if (texture != null) texture.bind();
         }
 
         @Override
         protected InputStream getResourceInputStream(ResourceLocation location) throws IOException {
-            return Minecraft.getMinecraft().mcDefaultResourcePack.getInputStream(location);
+            // FontRenderer does not close its streams.
+            try (InputStream source = pack == null ? mcPack.getInputStream(location) : open(location, pack)) {
+                return new ByteArrayInputStream(IOUtils.toByteArray(source));
+            }
         }
     }
 
